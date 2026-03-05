@@ -1,0 +1,97 @@
+# ─── proxmox.auto.tfvars ─────────────────────────────────────────────────────
+# Copy this file to terraform.tfvars or proxmox.auto.tfvars and fill in values.
+# Never commit sensitive values to source control — use TF_VAR_ env vars or
+# a secrets manager (Vault, SOPS, etc.) for the API token.
+
+proxmox_endpoint  = "https://192.168.1.10:8006"
+# proxmox_api_token is best set via env: export TF_VAR_proxmox_api_token="user@pam!mytoken=xxxx"
+proxmox_insecure  = true   # set false if you have a valid TLS cert
+proxmox_ssh_user  = "root"
+default_node      = "pve"
+
+# ─── Template name → VM ID map ───────────────────────────────────────────────
+template_ids = {
+  ubuntu-2404 = 9000
+  debian-12   = 9001
+  alma-9      = 9002
+}
+
+default_template      = "ubuntu-2404"
+default_datastore     = "local-lvm"
+default_dns_servers   = ["192.168.1.1", "1.1.1.1"]
+default_cloud_init_user = "ubuntu"
+default_ssh_keys      = [
+  "ssh-ed25519 AAAAC3Nza... you@host"
+]
+
+# ─── SDN VNets ───────────────────────────────────────────────────────────────
+# Set create = true to let Terraform manage the VLAN interface on Proxmox.
+# Set create = false to just reference an existing bridge (e.g. vmbr0).
+
+vnets = {
+  # Pre-existing bridge — Terraform won't touch it
+  vmbr0 = { create = false }
+
+  # Terraform-managed VLAN interfaces
+  vnet0 = { vlan_id = 100, comment = "Management LAN",  create = true, node = "pve" }
+  vnet1 = { vlan_id = 200, comment = "Production VLAN", create = true, node = "pve" }
+  vnet2 = { vlan_id = 300, comment = "Storage VLAN",    create = true, node = "pve" }
+}
+
+# ─── VMs ─────────────────────────────────────────────────────────────────────
+
+vms = {
+
+  # Simple VM — all defaults, DHCP, single NIC
+  test-box = {
+    template = "ubuntu-2404"
+    tags     = ["test"]
+  }
+
+  # Web server — static IP, custom sizing, management + production vnets
+  web-01 = {
+    template   = "ubuntu-2404"
+    node       = "pve"
+    vm_id      = 200
+    cores      = 4
+    memory_mb  = 4096
+    disk_gb    = 40
+    datastore  = "local-lvm"
+    ip_address = "10.0.100.10/24"
+    gateway    = "10.0.100.1"
+    dns_servers = ["10.0.100.1"]
+    tags       = ["web", "prod"]
+    networks = [
+      { vnet = "vnet0" },   # management
+      { vnet = "vnet1" }    # production
+    ]
+  }
+
+  # Database server — two disks worth of memory, storage vnet
+  db-01 = {
+    template   = "debian-12"
+    vm_id      = 201
+    cores      = 8
+    memory_mb  = 16384
+    disk_gb    = 100
+    ip_address = "10.0.200.20/24"
+    gateway    = "10.0.200.1"
+    tags       = ["db", "prod"]
+    networks = [
+      { vnet = "vnet1" },   # production
+      { vnet = "vnet2" }    # storage
+    ]
+  }
+
+  # Windows VM example
+  win-dev = {
+    template   = "win2022"   # add win2022 to template_ids above
+    cores      = 4
+    memory_mb  = 8192
+    disk_gb    = 80
+    cpu_type   = "host"
+    os_type    = "win11"
+    networks   = [{ vnet = "vmbr0" }]
+    tags       = ["windows", "dev"]
+  }
+}
